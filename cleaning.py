@@ -7,7 +7,9 @@ Rules:
       earlier row. The first copy is counted.
     - Customers are identified by e-mail only. Equal names are never merged.
     - A negative quantity is a return and lowers the revenue.
-    - Values that can be read in two ways are not guessed.
+    - Values that can be read in two ways are not guessed. Dates such as
+      05/12/2026 follow the setting, and a file that does not confirm the
+      setting is reported.
 """
 
 from __future__ import annotations
@@ -182,6 +184,44 @@ def parse_row(row: Row, settings: Settings) -> Sale:
         email=email if EMAIL.fullmatch(email) else None,
         **parsed,
     )
+
+
+def date_warnings(rows: Iterable[Row], settings: Settings) -> list[str]:
+    """One warning per file whose dates may have been read in the wrong order.
+
+    05/12/2026 is valid as day/month and as month/day. 25/12/2026 is not, so
+    one such date shows which order the file uses.
+    """
+    names = {"dmy": "day/month", "mdy": "month/day"}
+    other = "mdy" if settings.date_order == "dmy" else "dmy"
+    found: dict[str, set[str]] = {}
+    for row in rows:
+        value = row.values["date"]
+        match = re.fullmatch(r"(\d{1,2})([./-])(\d{1,2})\2(\d{4})", value and text(value) or "")
+        if not match:
+            continue
+        fits = {}
+        for order in names:
+            try:
+                fits[order] = parse_date(value, Settings(date_order=order))
+            except ValueError:
+                pass
+        kinds = found.setdefault(row.source, set())
+        if len(fits) == 1:
+            kinds.update(fits)
+        elif len(set(fits.values())) == 2:
+            kinds.add("unclear")
+    warnings = []
+    for source, kinds in found.items():
+        if "unclear" not in kinds:
+            continue
+        if other in kinds:
+            warnings.append(f"{source}: some dates only fit {names[other]}, but unclear dates were read as "
+                            f"{names[settings.date_order]}. Please check.")
+        elif settings.date_order not in kinds:
+            warnings.append(f"{source}: dates can be read two ways and were read as "
+                            f"{names[settings.date_order]}. Please confirm.")
+    return warnings
 
 
 def clean(rows: Iterable[Row], settings: Settings) -> tuple[list[Sale], list[Issue]]:

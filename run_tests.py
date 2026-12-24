@@ -8,7 +8,7 @@ from decimal import Decimal
 
 from openpyxl import Workbook, load_workbook
 
-from cleaning import COLUMNS, Row, Settings, clean, parse_date, parse_price, read_file
+from cleaning import COLUMNS, Row, Settings, clean, date_warnings, parse_date, parse_price, read_file
 from sales_report import NO_EMAIL, build, main, summarise
 
 DMY = Settings()
@@ -85,6 +85,22 @@ class Values(unittest.TestCase):
             with self.assertRaises(ValueError):
                 parse_date(bad, DMY)
 
+    def test_unclear_date_order_is_reported_once_per_file(self):
+        def warn(*dates, settings=DMY):
+            return date_warnings([Row("t.csv", i, {"date": d}) for i, d in enumerate(dates, 2)], settings)
+
+        mdy = Settings(date_order="mdy")
+        self.assertEqual(warn("05/12/2026", "03/04/2026"),
+                         ["t.csv: dates can be read two ways and were read as day/month. Please confirm."])
+        self.assertIn("read as month/day", warn("05/12/2026", settings=mdy)[0])
+        self.assertIn("only fit month/day", warn("05/12/2026", "12/25/2026")[0])
+        self.assertIn("only fit month/day", warn("05/12/2026", "25/12/2026", "12/25/2026")[0])
+
+    def test_clear_dates_give_no_warning(self):
+        for dates in (["05/12/2026", "25/12/2026"], ["05/05/2026"], ["2026-12-05"], [dt.datetime(2026, 12, 5)], [None, "soon"]):
+            rows = [Row("t.csv", i, {"date": d}) for i, d in enumerate(dates, 2)]
+            self.assertEqual(date_warnings(rows, DMY), [], dates)
+
     def test_prices_are_not_guessed(self):
         comma = Settings(decimal_mark=",", currency="₺")
         self.assertEqual(parse_price("$1,250.50", DMY), Decimal("1250.50"))
@@ -128,10 +144,17 @@ class Files(unittest.TestCase):
         cell = load_workbook(self.path("r.xlsx"))["Products"]["A5"]
         self.assertEqual((cell.value, cell.data_type), ("=2+2", "s"))
 
+    def test_date_warning_is_shown_in_the_report(self):
+        path = self.csv("a.csv", [",".join(COLUMNS), "1,05/12/2026,Ali,a@b.co,Mug,1,5"])
+        warnings = build([path], self.path("r.xlsx"), DMY)[3]
+        self.assertEqual(len(warnings), 1)
+        self.assertEqual(load_workbook(self.path("r.xlsx"))["Summary"]["A12"].value, warnings[0])
+
     def test_sample_report_adds_up(self):
         here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sample_data")
-        n, sales, issues = build([os.path.join(here, "web_orders.csv"), os.path.join(here, "shop_orders.xlsx")],
+        n, sales, issues, warnings = build([os.path.join(here, "web_orders.csv"), os.path.join(here, "shop_orders.xlsx")],
                                  self.path("r.xlsx"), DMY)
+        self.assertEqual(warnings, [])
         self.assertEqual(n, len(sales) + sum(not i.counted for i in issues))
         self.assertEqual(sum(i.reason.startswith("Duplicate") for i in issues), 4)
         wb = load_workbook(self.path("r.xlsx"), data_only=True)

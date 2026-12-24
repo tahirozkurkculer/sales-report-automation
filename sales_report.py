@@ -15,7 +15,7 @@ from typing import Any
 
 import xlsxwriter
 
-from cleaning import COLUMNS, Issue, Sale, Settings, clean, product_key, read_file, text
+from cleaning import COLUMNS, Issue, Sale, Settings, clean, date_warnings, product_key, read_file, text
 
 NAVY = "#1F3A5F"
 NO_EMAIL = "(no valid e-mail)"
@@ -74,7 +74,8 @@ def summarise(sales: list[Sale]) -> dict[str, list[tuple]]:
     return {"months": by_month, "products": by_product, "customers": by_customer}
 
 
-def write_report(path: str, n_rows: int, sales: list[Sale], issues: list[Issue], settings: Settings) -> None:
+def write_report(path: str, n_rows: int, sales: list[Sale], issues: list[Issue], settings: Settings,
+                 warnings: list[str]) -> None:
     data = summarise(sales)
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     wb = xlsxwriter.Workbook(path)
@@ -213,6 +214,11 @@ def write_report(path: str, n_rows: int, sales: list[Sale], issues: list[Issue],
             else:
                 summary.write_number(r, col + 1, value, fmt)
 
+    warning = style(bold=True, font_color="#C00000")
+    first_chart = 12 + len(warnings)
+    for r, message in enumerate(warnings, start=11):
+        summary.write_string(r, 0, message, warning)
+
     font = {"name": "Arial", "size": 9}
 
     def chart(kind: str, name: str, sheet: str, last: int, value_col: int, cell: str) -> None:
@@ -232,21 +238,22 @@ def write_report(path: str, n_rows: int, sales: list[Sale], issues: list[Issue],
         c.set_size({"width": 700, "height": 270})
         summary.insert_chart(cell, c)
 
-    chart("column", "Net sales by month", "Monthly", 3 + n_months, 4, "A12")
-    chart("bar", "Top products by net sales", "Products", 3 + min(n_products, 8), 3, "A27")
+    chart("column", "Net sales by month", "Monthly", 3 + n_months, 4, f"A{first_chart + bool(warnings)}")
+    chart("bar", "Top products by net sales", "Products", 3 + min(n_products, 8), 3, f"A{first_chart + bool(warnings) + 15}")
     summary.fit_to_pages(1, 1)
     wb.close()
 
 
-def build(paths: list[str], out: str, settings: Settings) -> tuple[int, list[Sale], list[Issue]]:
+def build(paths: list[str], out: str, settings: Settings) -> tuple[int, list[Sale], list[Issue], list[str]]:
     if os.path.abspath(out) in {os.path.abspath(p) for p in paths}:
         raise ValueError("The report would overwrite an input file. Choose another --out.")
     rows = [row for path in paths for row in read_file(path, settings)]
     sales, issues = clean(rows, settings)
     if not sales:
         raise ValueError("No usable rows found. Check the columns and the --dates and --decimal options.")
-    write_report(out, len(rows), sales, issues, settings)
-    return len(rows), sales, issues
+    warnings = date_warnings(rows, settings)
+    write_report(out, len(rows), sales, issues, settings, warnings)
+    return len(rows), sales, issues, warnings
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -259,12 +266,14 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--encoding", default="utf-8-sig", help="CSV encoding (default: utf-8)")
     a = p.parse_args(argv)
     try:
-        n, sales, issues = build(a.files, a.out, Settings(a.dates, a.decimal, a.currency, a.encoding))
+        n, sales, issues, warnings = build(a.files, a.out, Settings(a.dates, a.decimal, a.currency, a.encoding))
     except (OSError, ValueError, LookupError, xlsxwriter.exceptions.XlsxWriterException) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
     print(f"Saved {a.out}: {n} rows read, {len(sales)} in totals, {n - len(sales)} left out, "
           f"{sum(i.counted for i in issues)} notes to check")
+    for message in warnings:
+        print(f"Warning: {message}")
     return 0
 
 

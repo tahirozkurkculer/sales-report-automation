@@ -27,7 +27,7 @@ Open the full example: [`sample_output/sales_report.xlsx`](sample_output/sales_r
 | E-mail missing or not valid | Counted in sales, not assigned to a customer, listed in Review |
 | Negative quantity | Treated as a return and subtracted |
 | Order number, date, product, quantity or price missing or not readable | Left out and listed in Review |
-| `05/12/2026` | Read by the `--dates` setting, not guessed |
+| `05/12/2026` | Read by the `--dates` setting, not guessed. If no other date in the file confirms the setting, the Summary sheet shows a warning |
 | `24,90` when the decimal mark is a point | Not guessed, listed in Review |
 | Product names that differ only in upper and lower case | One product |
 
@@ -59,7 +59,7 @@ Input files need these columns, in any order: `order_id`, `date`, `customer`, `e
 python run_tests.py
 ```
 
-17 tests cover the cleaning rules, date and price formats, file reading and whether the totals agree on all sheets.
+20 tests cover the cleaning rules, date and price formats, file reading and whether the totals agree on all sheets.
 
 ## Files
 
